@@ -1,60 +1,99 @@
+
 import discord
 from discord.ext import commands
 from dotenv import load_dotenv
 from pathlib import Path
 import os
 
-# Load .env
-env_path = Path(__file__).resolve().parent / ".env"
-load_dotenv(dotenv_path=env_path)
+
+# ==================================================
+# LOAD ENVIRONMENT VARIABLES
+# ==================================================
+
+BASE_DIR = Path(__file__).resolve().parent
+
+load_dotenv(BASE_DIR / ".env")
 
 TOKEN = os.getenv("DISCORD_TOKEN")
 
 if not TOKEN:
-    raise ValueError("Discord bot token is missing from .env!")
+    raise RuntimeError(
+        "DISCORD_TOKEN was not found. Check your .env file."
+    )
 
-# Bot intents
+
+# ==================================================
+# BOT INTENTS
+# ==================================================
+
 intents = discord.Intents.default()
+
 intents.members = True
 intents.message_content = True
 
-# Create bot
+
+# ==================================================
+# GATEKEEPER BOT
+# ==================================================
+
 class GateKeeper(commands.Bot):
 
     def __init__(self):
+
         super().__init__(
             command_prefix="!",
             intents=intents
         )
 
     async def setup_hook(self):
-        # Load all bot systems
-        extensions = [
+
+        initial_extensions = [
             "cogs.moderation",
             "cogs.security",
             "cogs.verification",
             "cogs.logging",
-            "cogs.welcome"
+            "cogs.welcome",
+            "cogs.status",
         ]
 
-        for extension in extensions:
+        # Load all extensions.
+        for extension in initial_extensions:
+
             try:
                 await self.load_extension(extension)
-                print(f"[LOADED] {extension}")
-            except Exception as error:
-                print(f"[ERROR] {extension}: {error}")
 
-        await self.tree.sync()
-        print("[SYNCED] Slash commands")
+                print(f"[LOADED] {extension}")
+
+            except Exception as error:
+
+                print(
+                    f"[ERROR] Could not load {extension}: "
+                    f"{type(error).__name__}: {error}"
+                )
+
+        # Synchronise slash commands.
+        try:
+            await self.tree.sync()
+
+            print("[SYNCED] Slash commands")
+
+        except discord.HTTPException as error:
+
+            print(f"[ERROR] Slash command sync failed: {error}")
+
 
     async def on_ready(self):
-        print("--------------------------------")
+
+        print("----------------------------------")
         print(f"GateKeeper ONLINE: {self.user}")
         print(f"Connected to {len(self.guilds)} servers")
-        print("--------------------------------")
+        print("----------------------------------")
 
+
+# ==================================================
+# START BOT
+# ==================================================
 
 bot = GateKeeper()
 
 bot.run(TOKEN)
-
