@@ -20,7 +20,6 @@ DATABASE_PATH = DATA_DIR / "gatekeeper.db"
 def get_database():
     """Connect to the SQLite database."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-
     db = sqlite3.connect(DATABASE_PATH, timeout=10)
     db.row_factory = sqlite3.Row
     return db
@@ -28,7 +27,6 @@ def get_database():
 
 def initialise_database():
     """Create the required database tables."""
-
     with get_database() as db:
         db.execute("""
             CREATE TABLE IF NOT EXISTS warnings (
@@ -40,19 +38,16 @@ def initialise_database():
                 created_at TEXT NOT NULL
             )
         """)
-
         db.execute("""
             CREATE TABLE IF NOT EXISTS moderation_settings (
                 guild_id INTEGER PRIMARY KEY,
                 modlog_channel_id INTEGER
             )
         """)
-
         db.execute("""
             CREATE INDEX IF NOT EXISTS idx_warnings_guild_user
             ON warnings (guild_id, user_id)
         """)
-
         db.commit()
 
 
@@ -65,6 +60,87 @@ class Moderation(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         initialise_database()
+
+    # --------------------------------------------------
+    # DIRECT MESSAGE NOTIFICATIONS
+    # --------------------------------------------------
+
+    async def notify_user(
+        self,
+        member,
+        action,
+        guild,
+        moderator,
+        reason,
+        duration=None,
+        warning_count=None,
+    ):
+        """DM a user about a successful moderation action."""
+
+        embed = discord.Embed(
+            title=f"Moderation Notice: {action}",
+            description=(
+                f"A moderation action has been taken against you "
+                f"in **{guild.name}**."
+            ),
+            colour=discord.Colour.orange(),
+            timestamp=datetime.now(timezone.utc),
+        )
+
+        embed.add_field(
+            name="Action",
+            value=action,
+            inline=True,
+        )
+
+        if duration is not None:
+            embed.add_field(
+                name="Duration",
+                value=duration,
+                inline=True,
+            )
+
+        embed.add_field(
+            name="Reason",
+            value=reason[:1024],
+            inline=False,
+        )
+
+        embed.add_field(
+            name="Moderator",
+            value=f"{moderator} (`{moderator.id}`)",
+            inline=False,
+        )
+
+        if warning_count is not None:
+            embed.add_field(
+                name="Total warnings in this server",
+                value=str(warning_count),
+                inline=False,
+            )
+
+        embed.set_footer(text="GateKeeper Moderation")
+
+        try:
+            await member.send(embed=embed)
+            print(
+                f"[MODERATION DM] Sent {action} notification "
+                f"to {member.id} in guild {guild.id}."
+            )
+            return True
+
+        except discord.Forbidden:
+            print(
+                f"[MODERATION DM] Could not DM {member.id}: "
+                "their DMs are closed or GateKeeper is blocked."
+            )
+            return False
+
+        except discord.HTTPException as error:
+            print(
+                f"[MODERATION DM] Failed to DM {member.id}: {error}"
+            )
+            return False
 
     # --------------------------------------------------
     # PERMISSION AND HIERARCHY CHECKS
@@ -80,24 +156,19 @@ class Moderation(commands.Cog):
         if bot_member is None:
             return False, "I could not find my bot member in this server."
 
-        # Nobody can moderate themselves.
         if target.id == moderator.id:
             return False, "You cannot moderate yourself."
 
-        # Nobody can moderate the server owner.
         if target.id == guild.owner_id:
             return False, "The server owner cannot be moderated."
 
-        # Nobody can moderate the bot itself.
         if target.id == bot_member.id:
             return False, "I cannot moderate myself."
 
-        # The server owner can bypass moderator role hierarchy.
         if moderator.id != guild.owner_id:
             if target.top_role >= moderator.top_role:
                 return False, "You cannot moderate someone with an equal or higher role."
 
-        # The bot must have a higher role than the target.
         if target.top_role >= bot_member.top_role:
             return False, (
                 "My highest role must be above the target's highest role. "
@@ -132,9 +203,7 @@ class Moderation(commands.Cog):
         channel = guild.get_channel(row["modlog_channel_id"])
 
         if channel is None:
-            print(
-                f"[MODLOG] Configured channel not found in server {guild.id}."
-            )
+            print(f"[MODLOG] Configured channel not found in server {guild.id}.")
             return
 
         embed = discord.Embed(
@@ -160,12 +229,8 @@ class Moderation(commands.Cog):
 
         try:
             await channel.send(embed=embed)
-
         except discord.Forbidden:
-            print(
-                f"[MODLOG] Missing permissions in channel {channel.id}."
-            )
-
+            print(f"[MODLOG] Missing permissions in channel {channel.id}.")
         except discord.HTTPException as error:
             print(f"[MODLOG] Discord error: {error}")
 
@@ -173,10 +238,7 @@ class Moderation(commands.Cog):
     # BAN
     # --------------------------------------------------
 
-    @app_commands.command(
-        name="ban",
-        description="Ban a member from this server."
-    )
+    @app_commands.command(name="ban", description="Ban a member from this server.")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(ban_members=True)
     async def ban(
@@ -185,26 +247,19 @@ class Moderation(commands.Cog):
         member: discord.Member,
         reason: str = "No reason provided"
     ):
-
         allowed, error = self.can_moderate(interaction, member)
-
         if not allowed:
-            await interaction.response.send_message(
-                error,
-                ephemeral=True
-            )
+            await interaction.response.send_message(error, ephemeral=True)
             return
 
         try:
             await member.ban(reason=reason)
-
         except discord.Forbidden:
             await interaction.response.send_message(
                 "I do not have permission to ban this member.",
                 ephemeral=True
             )
             return
-
         except discord.HTTPException:
             await interaction.response.send_message(
                 "Discord returned an error while trying to ban this member.",
@@ -212,14 +267,25 @@ class Moderation(commands.Cog):
             )
             return
 
+        dm_sent = await self.notify_user(
+            member,
+            "Banned",
+            interaction.guild,
+            interaction.user,
+            reason,
+        )
+
         await interaction.response.send_message(
-            f"Successfully banned **{member}**.\nReason: {reason}"
+            f"Successfully banned **{member}**.\n"
+            f"Reason: {reason}\n"
+            f"DM notification: {'sent' if dm_sent else 'could not be delivered'}."
         )
 
         await self.send_modlog(
             interaction.guild,
             "Member Banned",
-            f"**Reason:** {reason}",
+            f"**Reason:** {reason}\n"
+            f"**DM delivered:** {'Yes' if dm_sent else 'No'}",
             interaction.user,
             member
         )
@@ -228,10 +294,7 @@ class Moderation(commands.Cog):
     # KICK
     # --------------------------------------------------
 
-    @app_commands.command(
-        name="kick",
-        description="Kick a member from this server."
-    )
+    @app_commands.command(name="kick", description="Kick a member from this server.")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(kick_members=True)
     async def kick(
@@ -240,26 +303,19 @@ class Moderation(commands.Cog):
         member: discord.Member,
         reason: str = "No reason provided"
     ):
-
         allowed, error = self.can_moderate(interaction, member)
-
         if not allowed:
-            await interaction.response.send_message(
-                error,
-                ephemeral=True
-            )
+            await interaction.response.send_message(error, ephemeral=True)
             return
 
         try:
             await member.kick(reason=reason)
-
         except discord.Forbidden:
             await interaction.response.send_message(
                 "I do not have permission to kick this member.",
                 ephemeral=True
             )
             return
-
         except discord.HTTPException:
             await interaction.response.send_message(
                 "Discord returned an error while trying to kick this member.",
@@ -267,14 +323,25 @@ class Moderation(commands.Cog):
             )
             return
 
+        dm_sent = await self.notify_user(
+            member,
+            "Kicked",
+            interaction.guild,
+            interaction.user,
+            reason,
+        )
+
         await interaction.response.send_message(
-            f"Successfully kicked **{member}**.\nReason: {reason}"
+            f"Successfully kicked **{member}**.\n"
+            f"Reason: {reason}\n"
+            f"DM notification: {'sent' if dm_sent else 'could not be delivered'}."
         )
 
         await self.send_modlog(
             interaction.guild,
             "Member Kicked",
-            f"**Reason:** {reason}",
+            f"**Reason:** {reason}\n"
+            f"**DM delivered:** {'Yes' if dm_sent else 'No'}",
             interaction.user,
             member
         )
@@ -283,10 +350,7 @@ class Moderation(commands.Cog):
     # TIMEOUT
     # --------------------------------------------------
 
-    @app_commands.command(
-        name="timeout",
-        description="Timeout a member."
-    )
+    @app_commands.command(name="timeout", description="Timeout a member.")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(moderate_members=True)
     async def timeout(
@@ -296,29 +360,19 @@ class Moderation(commands.Cog):
         minutes: app_commands.Range[int, 1, 40320],
         reason: str = "No reason provided"
     ):
-
         allowed, error = self.can_moderate(interaction, member)
-
         if not allowed:
-            await interaction.response.send_message(
-                error,
-                ephemeral=True
-            )
+            await interaction.response.send_message(error, ephemeral=True)
             return
 
         try:
-            await member.timeout(
-                timedelta(minutes=minutes),
-                reason=reason
-            )
-
+            await member.timeout(timedelta(minutes=minutes), reason=reason)
         except discord.Forbidden:
             await interaction.response.send_message(
                 "I do not have permission to timeout this member.",
                 ephemeral=True
             )
             return
-
         except discord.HTTPException:
             await interaction.response.send_message(
                 "Discord returned an error while trying to timeout this member.",
@@ -326,15 +380,27 @@ class Moderation(commands.Cog):
             )
             return
 
+        dm_sent = await self.notify_user(
+            member,
+            "Timed Out",
+            interaction.guild,
+            interaction.user,
+            reason,
+            duration=f"{minutes} minutes",
+        )
+
         await interaction.response.send_message(
             f"Successfully timed out **{member}** for **{minutes} minutes**.\n"
-            f"Reason: {reason}"
+            f"Reason: {reason}\n"
+            f"DM notification: {'sent' if dm_sent else 'could not be delivered'}."
         )
 
         await self.send_modlog(
             interaction.guild,
             "Member Timed Out",
-            f"**Duration:** {minutes} minutes\n**Reason:** {reason}",
+            f"**Duration:** {minutes} minutes\n"
+            f"**Reason:** {reason}\n"
+            f"**DM delivered:** {'Yes' if dm_sent else 'No'}",
             interaction.user,
             member
         )
@@ -343,10 +409,7 @@ class Moderation(commands.Cog):
     # REMOVE TIMEOUT
     # --------------------------------------------------
 
-    @app_commands.command(
-        name="untimeout",
-        description="Remove a member's timeout."
-    )
+    @app_commands.command(name="untimeout", description="Remove a member's timeout.")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(moderate_members=True)
     async def untimeout(
@@ -355,26 +418,19 @@ class Moderation(commands.Cog):
         member: discord.Member,
         reason: str = "No reason provided"
     ):
-
         allowed, error = self.can_moderate(interaction, member)
-
         if not allowed:
-            await interaction.response.send_message(
-                error,
-                ephemeral=True
-            )
+            await interaction.response.send_message(error, ephemeral=True)
             return
 
         try:
             await member.timeout(None, reason=reason)
-
         except discord.Forbidden:
             await interaction.response.send_message(
                 "I do not have permission to remove this timeout.",
                 ephemeral=True
             )
             return
-
         except discord.HTTPException:
             await interaction.response.send_message(
                 "Discord returned an error while removing the timeout.",
@@ -398,10 +454,7 @@ class Moderation(commands.Cog):
     # WARN
     # --------------------------------------------------
 
-    @app_commands.command(
-        name="warn",
-        description="Give a member a warning."
-    )
+    @app_commands.command(name="warn", description="Give a member a warning.")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(moderate_members=True)
     async def warn(
@@ -410,14 +463,9 @@ class Moderation(commands.Cog):
         member: discord.Member,
         reason: str
     ):
-
         allowed, error = self.can_moderate(interaction, member)
-
         if not allowed:
-            await interaction.response.send_message(
-                error,
-                ephemeral=True
-            )
+            await interaction.response.send_message(error, ephemeral=True)
             return
 
         created_at = datetime.now(timezone.utc).isoformat()
@@ -426,11 +474,7 @@ class Moderation(commands.Cog):
             db.execute(
                 """
                 INSERT INTO warnings (
-                    guild_id,
-                    user_id,
-                    moderator_id,
-                    reason,
-                    created_at
+                    guild_id, user_id, moderator_id, reason, created_at
                 )
                 VALUES (?, ?, ?, ?, ?)
                 """,
@@ -453,16 +497,28 @@ class Moderation(commands.Cog):
                 (interaction.guild.id, member.id)
             ).fetchone()["total"]
 
+        dm_sent = await self.notify_user(
+            member,
+            "Warned",
+            interaction.guild,
+            interaction.user,
+            reason,
+            warning_count=count,
+        )
+
         await interaction.response.send_message(
             f"Successfully warned **{member}**.\n"
             f"**Reason:** {reason}\n"
-            f"**Total warnings in this server:** {count}"
+            f"**Total warnings in this server:** {count}\n"
+            f"DM notification: {'sent' if dm_sent else 'could not be delivered'}."
         )
 
         await self.send_modlog(
             interaction.guild,
             "Member Warned",
-            f"**Reason:** {reason}\n**Total warnings:** {count}",
+            f"**Reason:** {reason}\n"
+            f"**Total warnings:** {count}\n"
+            f"**DM delivered:** {'Yes' if dm_sent else 'No'}",
             interaction.user,
             member
         )
@@ -482,7 +538,6 @@ class Moderation(commands.Cog):
         interaction: discord.Interaction,
         member: discord.Member
     ):
-
         with get_database() as db:
             rows = db.execute(
                 """
@@ -539,10 +594,7 @@ class Moderation(commands.Cog):
                 text=f"Showing the 5 most recent warnings out of {total}."
             )
 
-        await interaction.response.send_message(
-            embed=embed,
-            ephemeral=True
-        )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     # --------------------------------------------------
     # CLEAR WARNINGS
@@ -559,7 +611,6 @@ class Moderation(commands.Cog):
         interaction: discord.Interaction,
         member: discord.Member
     ):
-
         with get_database() as db:
             cursor = db.execute(
                 """
@@ -598,9 +649,7 @@ class Moderation(commands.Cog):
         interaction: discord.Interaction,
         channel: discord.TextChannel
     ):
-
         bot_member = interaction.guild.get_member(self.bot.user.id)
-
         permissions = channel.permissions_for(bot_member)
 
         if not permissions.send_messages or not permissions.embed_links:
@@ -614,10 +663,7 @@ class Moderation(commands.Cog):
         with get_database() as db:
             db.execute(
                 """
-                INSERT INTO moderation_settings (
-                    guild_id,
-                    modlog_channel_id
-                )
+                INSERT INTO moderation_settings (guild_id, modlog_channel_id)
                 VALUES (?, ?)
                 ON CONFLICT(guild_id)
                 DO UPDATE SET modlog_channel_id = excluded.modlog_channel_id
@@ -647,11 +693,7 @@ class Moderation(commands.Cog):
     )
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(administrator=True)
-    async def modlogstatus(
-        self,
-        interaction: discord.Interaction
-    ):
-
+    async def modlogstatus(self, interaction: discord.Interaction):
         with get_database() as db:
             row = db.execute(
                 """
@@ -665,10 +707,7 @@ class Moderation(commands.Cog):
         if row is None or row["modlog_channel_id"] is None:
             message = "Moderation logging is currently disabled."
         else:
-            channel = interaction.guild.get_channel(
-                row["modlog_channel_id"]
-            )
-
+            channel = interaction.guild.get_channel(row["modlog_channel_id"])
             if channel is None:
                 message = (
                     "The configured moderation log channel no longer exists. "
@@ -679,10 +718,7 @@ class Moderation(commands.Cog):
                     f"Moderation logs are currently sent to {channel.mention}."
                 )
 
-        await interaction.response.send_message(
-            message,
-            ephemeral=True
-        )
+        await interaction.response.send_message(message, ephemeral=True)
 
     # --------------------------------------------------
     # DISABLE MODERATION LOGGING
@@ -694,18 +730,11 @@ class Moderation(commands.Cog):
     )
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(administrator=True)
-    async def disablemodlog(
-        self,
-        interaction: discord.Interaction
-    ):
-
+    async def disablemodlog(self, interaction: discord.Interaction):
         with get_database() as db:
             db.execute(
                 """
-                INSERT INTO moderation_settings (
-                    guild_id,
-                    modlog_channel_id
-                )
+                INSERT INTO moderation_settings (guild_id, modlog_channel_id)
                 VALUES (?, NULL)
                 ON CONFLICT(guild_id)
                 DO UPDATE SET modlog_channel_id = NULL
@@ -718,7 +747,6 @@ class Moderation(commands.Cog):
             "Moderation logging has been disabled for this server."
         )
 
-
     # --------------------------------------------------
     # COMMAND ERROR HANDLING
     # --------------------------------------------------
@@ -728,16 +756,12 @@ class Moderation(commands.Cog):
         interaction: discord.Interaction,
         error: app_commands.AppCommandError
     ):
-
         if isinstance(error, app_commands.MissingPermissions):
             message = "You do not have permission to use this command."
-
         elif isinstance(error, app_commands.BotMissingPermissions):
             message = "I am missing the permissions needed for this command."
-
         elif isinstance(error, app_commands.NoPrivateMessage):
             message = "This command can only be used inside a server."
-
         else:
             original = getattr(error, "original", error)
             print(f"[MODERATION ERROR] {type(original).__name__}: {original}")
@@ -745,16 +769,9 @@ class Moderation(commands.Cog):
 
         try:
             if interaction.response.is_done():
-                await interaction.followup.send(
-                    message,
-                    ephemeral=True
-                )
+                await interaction.followup.send(message, ephemeral=True)
             else:
-                await interaction.response.send_message(
-                    message,
-                    ephemeral=True
-                )
-
+                await interaction.response.send_message(message, ephemeral=True)
         except discord.HTTPException as send_error:
             print(f"[MODERATION ERROR] Could not send error message: {send_error}")
 
