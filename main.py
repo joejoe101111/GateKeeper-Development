@@ -54,6 +54,7 @@ class GateKeeper(commands.Bot):
             "cogs.logging",
             "cogs.welcome",
             "cogs.status",
+            "cogs.changelog"
         ]
 
         # Load all extensions.
