@@ -5,10 +5,9 @@ from dotenv import load_dotenv
 from pathlib import Path
 import os
 
-
-# ==================================================
-# LOAD ENVIRONMENT VARIABLES
-# ==================================================
+# -----------------------------------------
+# ENVIRONMENT CONFIGURATION
+# -----------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -22,24 +21,22 @@ if not TOKEN:
     )
 
 
-# ==================================================
+# -----------------------------------------
 # BOT INTENTS
-# ==================================================
+# -----------------------------------------
 
 intents = discord.Intents.default()
-
 intents.members = True
 intents.message_content = True
 
 
-# ==================================================
+# -----------------------------------------
 # GATEKEEPER BOT
-# ==================================================
+# -----------------------------------------
 
 class GateKeeper(commands.Bot):
 
     def __init__(self):
-
         super().__init__(
             command_prefix="!",
             intents=intents
@@ -47,6 +44,7 @@ class GateKeeper(commands.Bot):
 
     async def setup_hook(self):
 
+        # All GateKeeper extensions
         initial_extensions = [
             "cogs.moderation",
             "cogs.security",
@@ -54,34 +52,62 @@ class GateKeeper(commands.Bot):
             "cogs.logging",
             "cogs.welcome",
             "cogs.status",
-            "cogs.changelog"
+            "cogs.changelog",
+            "cogs.globalbansystem",
         ]
 
-        # Load all extensions.
-        for extension in initial_extensions:
+        # Load extensions
+        print("----------------------------------")
+        print("LOADING GATEKEEPER EXTENSIONS")
+        print("----------------------------------")
 
+        for extension in initial_extensions:
             try:
                 await self.load_extension(extension)
-
                 print(f"[LOADED] {extension}")
 
             except Exception as error:
-
                 print(
                     f"[ERROR] Could not load {extension}: "
                     f"{type(error).__name__}: {error}"
                 )
 
-        # Synchronise slash commands.
-        try:
-            await self.tree.sync()
+        # -----------------------------------------
+        # SLASH COMMAND SYNCHRONISATION
+        # -----------------------------------------
 
-            print("[SYNCED] Slash commands")
+        print("----------------------------------")
+        print("SYNCING SLASH COMMANDS")
+        print("----------------------------------")
+
+        try:
+            synced_commands = await self.tree.sync()
+
+            print(
+                f"[SYNCED] {len(synced_commands)} slash commands "
+                "with Discord"
+            )
 
         except discord.HTTPException as error:
-
             print(f"[ERROR] Slash command sync failed: {error}")
 
+        # -----------------------------------------
+        # REGISTERED COMMAND LIST
+        # -----------------------------------------
+
+        print("----------------------------------")
+        print("REGISTERED COMMANDS")
+        print("----------------------------------")
+
+        for command in self.tree.get_commands():
+            print(f"- /{command.name}")
+
+        print("----------------------------------")
+
+
+    # -----------------------------------------
+    # BOT ONLINE EVENT
+    # -----------------------------------------
 
     async def on_ready(self):
 
@@ -91,9 +117,9 @@ class GateKeeper(commands.Bot):
         print("----------------------------------")
 
 
-# ==================================================
+# -----------------------------------------
 # START BOT
-# ==================================================
+# -----------------------------------------
 
 bot = GateKeeper()
 
