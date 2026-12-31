@@ -1,4 +1,6 @@
+
 import os
+import re
 import sqlite3
 from pathlib import Path
 from datetime import datetime, timezone
@@ -40,6 +42,30 @@ except ValueError:
 
 def current_time():
     return datetime.now(timezone.utc).isoformat()
+
+
+def parse_discord_user_id(value):
+    """Accept numeric Discord IDs and Discord mention formats."""
+
+    value = str(value).strip()
+
+    match = re.fullmatch(r"<@!?(\d+)>", value)
+
+    if match:
+        value = match.group(1)
+
+    if not value.isdigit():
+        return None
+
+    try:
+        user_id = int(value)
+    except ValueError:
+        return None
+
+    if user_id <= 0 or user_id > 9223372036854775807:
+        return None
+
+    return user_id
 
 
 # --------------------------------------------------
@@ -166,6 +192,91 @@ class GlobalBanSystem(commands.Cog):
             ))
 
     # --------------------------------------------------
+    # GLOBAL BAN DM NOTIFICATION
+    # --------------------------------------------------
+
+    async def notify_global_ban_user(
+        self,
+        user_id,
+        reason,
+        moderator_id,
+        successful_servers,
+    ):
+        """DM the user once when a global ban is successfully applied."""
+
+        try:
+            user = await self.bot.fetch_user(user_id)
+
+            embed = discord.Embed(
+                title="GateKeeper Global Ban Notice",
+                description=(
+                    "A global moderation action has been taken against "
+                    "your account through the GateKeeper network."
+                ),
+                colour=discord.Colour.red(),
+                timestamp=datetime.now(timezone.utc),
+            )
+
+            embed.add_field(
+                name="Action",
+                value="Global Ban",
+                inline=True,
+            )
+
+            embed.add_field(
+                name="Servers affected",
+                value=str(successful_servers),
+                inline=True,
+            )
+
+            embed.add_field(
+                name="Reason",
+                value=reason[:1024],
+                inline=False,
+            )
+
+            embed.add_field(
+                name="Global moderator ID",
+                value=str(moderator_id),
+                inline=False,
+            )
+
+            embed.add_field(
+                name="Appeals",
+                value=(
+                    "You can submit an appeal using "
+                    "`/globalbanappeal` in a server where GateKeeper "
+                    "is available."
+                ),
+                inline=False,
+            )
+
+            embed.set_footer(
+                text="GateKeeper Global Ban Network"
+            )
+
+            await user.send(embed=embed)
+
+            print(
+                f"[GLOBAL BAN DM] Notification sent to {user_id}."
+            )
+
+            return True
+
+        except discord.Forbidden:
+            print(
+                f"[GLOBAL BAN DM] Could not DM {user_id}: "
+                "their DMs are closed or GateKeeper is blocked."
+            )
+            return False
+
+        except discord.HTTPException as error:
+            print(
+                f"[GLOBAL BAN DM] Failed to DM {user_id}: {error}"
+            )
+            return False
+
+    # --------------------------------------------------
     # DEDICATED GLOBAL STAFF LOG
     # --------------------------------------------------
 
@@ -177,9 +288,7 @@ class GlobalBanSystem(commands.Cog):
         fields=None,
     ):
         if not GLOBAL_STAFF_LOG_CHANNEL_ID:
-            print(
-                "[GLOBAL STAFF LOG] No channel ID configured."
-            )
+            print("[GLOBAL STAFF LOG] No channel ID configured.")
             return False
 
         channel = self.bot.get_channel(
@@ -196,9 +305,7 @@ class GlobalBanSystem(commands.Cog):
                 discord.Forbidden,
                 discord.HTTPException,
             ) as error:
-                print(
-                    f"[GLOBAL STAFF LOG ERROR] {error}"
-                )
+                print(f"[GLOBAL STAFF LOG ERROR] {error}")
                 return False
 
         embed = discord.Embed(
@@ -246,8 +353,6 @@ class GlobalBanSystem(commands.Cog):
         detail,
         moderator_id,
     ):
-        # Dedicated global staff log.
-
         await self.send_staff_log(
             title=f"Global Ban {action.title()} — {status.title()}",
             description=(
@@ -262,8 +367,6 @@ class GlobalBanSystem(commands.Cog):
                 else discord.Colour.orange()
             ),
         )
-
-        # Existing server-specific moderation log.
 
         try:
             with self.connect() as db:
@@ -395,7 +498,6 @@ class GlobalBanSystem(commands.Cog):
             discord.Forbidden,
             discord.HTTPException,
         ) as error:
-
             detail = f"Could not check existing ban: {error}"
 
             self.record_action(
@@ -419,7 +521,9 @@ class GlobalBanSystem(commands.Cog):
                 ),
             )
 
-            detail = "GateKeeper successfully applied the global ban."
+            detail = (
+                "GateKeeper successfully applied the global ban."
+            )
 
             self.record_action(
                 user_id, guild.id, "ban", "success",
@@ -437,7 +541,6 @@ class GlobalBanSystem(commands.Cog):
             discord.Forbidden,
             discord.HTTPException,
         ) as error:
-
             detail = f"Global ban failed: {error}"
 
             self.record_action(
@@ -462,7 +565,6 @@ class GlobalBanSystem(commands.Cog):
         moderator_id,
         reason,
     ):
-
         with self.connect() as db:
             rows = db.execute("""
                 SELECT guild_id
@@ -479,12 +581,11 @@ class GlobalBanSystem(commands.Cog):
             "skipped": 0,
         }
 
-        guild_ids = list(dict.fromkeys(
-            row[0] for row in rows
-        ))
+        guild_ids = list(
+            dict.fromkeys(row[0] for row in rows)
+        )
 
         for guild_id in guild_ids:
-
             guild = self.bot.get_guild(guild_id)
 
             if guild is None:
@@ -526,7 +627,6 @@ class GlobalBanSystem(commands.Cog):
                 discord.Forbidden,
                 discord.HTTPException,
             ) as error:
-
                 detail = f"Could not check ban: {error}"
 
                 self.record_action(
@@ -568,7 +668,6 @@ class GlobalBanSystem(commands.Cog):
                 discord.Forbidden,
                 discord.HTTPException,
             ) as error:
-
                 detail = f"Unban failed: {error}"
 
                 self.record_action(
@@ -601,7 +700,7 @@ class GlobalBanSystem(commands.Cog):
         description="Ban a user across participating GateKeeper servers.",
     )
     @app_commands.describe(
-        user_id="Discord user ID to globally ban.",
+        user_id="Discord user ID or user mention.",
         reason="Required reason for the global ban.",
     )
     async def globalban(
@@ -610,7 +709,6 @@ class GlobalBanSystem(commands.Cog):
         user_id: str,
         reason: str,
     ):
-
         if not self.is_global_staff(interaction.user.id):
             await interaction.response.send_message(
                 "You are not authorised global staff.",
@@ -618,22 +716,17 @@ class GlobalBanSystem(commands.Cog):
             )
             return
 
-        if not user_id.isdigit():
+        target_id = parse_discord_user_id(user_id)
+
+        if target_id is None:
             await interaction.response.send_message(
-                "Enter a valid numeric Discord user ID.",
+                "Invalid Discord user ID. Enter a numeric ID "
+                "or a valid Discord user mention.",
                 ephemeral=True,
             )
             return
 
-        target_id = int(user_id)
         reason = reason.strip()
-
-        if target_id <= 0 or target_id > 9007199254740991:
-            await interaction.response.send_message(
-                "That user ID is invalid.",
-                ephemeral=True,
-            )
-            return
 
         if not reason:
             await interaction.response.send_message(
@@ -706,7 +799,6 @@ class GlobalBanSystem(commands.Cog):
         }
 
         for guild_id in guild_ids:
-
             guild = self.bot.get_guild(guild_id)
 
             if guild is None:
@@ -747,6 +839,48 @@ class GlobalBanSystem(commands.Cog):
             else:
                 results["skipped"] += 1
 
+        # --------------------------------------------------
+        # DM USER ONCE AFTER SUCCESSFUL GLOBAL BAN
+        # --------------------------------------------------
+
+        dm_status = (
+            "Not sent: no participating server successfully applied the ban."
+        )
+
+        if results["success"] > 0:
+            dm_sent = await self.notify_global_ban_user(
+                target_id,
+                reason,
+                interaction.user.id,
+                results["success"],
+            )
+
+            dm_status = (
+                "Successfully delivered."
+                if dm_sent
+                else (
+                    "Could not be delivered; the user's DMs "
+                    "may be closed or GateKeeper may be blocked."
+                )
+            )
+
+        await self.send_staff_log(
+            title="Global Ban DM Delivery",
+            description=(
+                f"**Target user:** `{target_id}`\n"
+                f"**Delivery result:** {dm_status}"
+            ),
+            colour=(
+                discord.Colour.green()
+                if dm_status == "Successfully delivered."
+                else discord.Colour.orange()
+            ),
+        )
+
+        # --------------------------------------------------
+        # GLOBAL BAN STAFF SUMMARY
+        # --------------------------------------------------
+
         await self.send_staff_log(
             title="Global Ban Issued",
             description=(
@@ -761,6 +895,7 @@ class GlobalBanSystem(commands.Cog):
                 ("Failed bans", results["failed"]),
                 ("Skipped", results["skipped"]),
                 ("Participating servers", len(guild_ids)),
+                ("DM notification", dm_status),
             ],
         )
 
@@ -771,7 +906,8 @@ class GlobalBanSystem(commands.Cog):
             f"Successful: **{results['success']}**\n"
             f"Failed: **{results['failed']}**\n"
             f"Skipped: **{results['skipped']}**\n"
-            f"Servers checked: **{len(guild_ids)}**",
+            f"Servers checked: **{len(guild_ids)}**\n\n"
+            f"DM notification: **{dm_status}**",
             ephemeral=True,
         )
 
@@ -789,7 +925,6 @@ class GlobalBanSystem(commands.Cog):
         user_id: str,
         reason: str,
     ):
-
         if not self.is_global_staff(interaction.user.id):
             await interaction.response.send_message(
                 "You are not authorised global staff.",
@@ -797,19 +932,13 @@ class GlobalBanSystem(commands.Cog):
             )
             return
 
-        if not user_id.isdigit() or not reason.strip():
-            await interaction.response.send_message(
-                "Enter a valid user ID and an unban reason.",
-                ephemeral=True,
-            )
-            return
-
-        target_id = int(user_id)
+        target_id = parse_discord_user_id(user_id)
         reason = reason.strip()
 
-        if target_id <= 0 or target_id > 9007199254740991:
+        if target_id is None or not reason:
             await interaction.response.send_message(
-                "Invalid Discord user ID.",
+                "Enter a valid Discord user ID or mention "
+                "and an unban reason.",
                 ephemeral=True,
             )
             return
@@ -860,7 +989,7 @@ class GlobalBanSystem(commands.Cog):
         )
 
         await interaction.followup.send(
-            f"Global ban removed for `{target_id}`.\n"
+            f"Global ban removal processed for `{target_id}`.\n"
             f"Successful unbans: **{results['success']}**\n"
             f"Failed unbans: **{results['failed']}**\n"
             f"Already unbanned: **{results['skipped']}**",
@@ -880,10 +1009,11 @@ class GlobalBanSystem(commands.Cog):
         interaction: discord.Interaction,
         user_id: str,
     ):
+        target_id = parse_discord_user_id(user_id)
 
-        if not user_id.isdigit():
+        if target_id is None:
             await interaction.response.send_message(
-                "Enter a valid numeric Discord user ID.",
+                "Enter a valid Discord user ID or user mention.",
                 ephemeral=True,
             )
             return
@@ -893,7 +1023,7 @@ class GlobalBanSystem(commands.Cog):
                 SELECT reason, moderator_id, created_at, active
                 FROM global_bans
                 WHERE user_id = ?
-            """, (int(user_id),)).fetchone()
+            """, (target_id,)).fetchone()
 
         if not row:
             await interaction.response.send_message(
@@ -915,7 +1045,7 @@ class GlobalBanSystem(commands.Cog):
 
         embed.add_field(
             name="User ID",
-            value=user_id,
+            value=str(target_id),
             inline=True,
         )
 
@@ -959,7 +1089,6 @@ class GlobalBanSystem(commands.Cog):
         self,
         interaction: discord.Interaction,
     ):
-
         if not self.is_global_staff(interaction.user.id):
             await interaction.response.send_message(
                 "You are not authorised global staff.",
@@ -1009,7 +1138,6 @@ class GlobalBanSystem(commands.Cog):
         self,
         interaction: discord.Interaction,
     ):
-
         guild = interaction.guild
 
         with self.connect() as db:
@@ -1039,7 +1167,6 @@ class GlobalBanSystem(commands.Cog):
         }
 
         for target_id, reason, moderator_id in active_bans:
-
             result = await self.apply_ban_to_guild(
                 guild,
                 target_id,
@@ -1091,7 +1218,6 @@ class GlobalBanSystem(commands.Cog):
         self,
         interaction: discord.Interaction,
     ):
-
         with self.connect() as db:
             db.execute("""
                 UPDATE global_ban_servers
@@ -1132,7 +1258,6 @@ class GlobalBanSystem(commands.Cog):
         interaction: discord.Interaction,
         appeal: str,
     ):
-
         appeal = appeal.strip()
 
         if not appeal:
@@ -1150,7 +1275,6 @@ class GlobalBanSystem(commands.Cog):
             return
 
         with self.connect() as db:
-
             ban = db.execute("""
                 SELECT active
                 FROM global_bans
@@ -1221,7 +1345,6 @@ class GlobalBanSystem(commands.Cog):
         self,
         interaction: discord.Interaction,
     ):
-
         if not self.is_global_staff(interaction.user.id):
             await interaction.response.send_message(
                 "You are not authorised global staff.",
@@ -1284,7 +1407,6 @@ class GlobalBanSystem(commands.Cog):
         decision: app_commands.Choice[str],
         note: str,
     ):
-
         if not self.is_global_staff(interaction.user.id):
             await interaction.response.send_message(
                 "You are not authorised global staff.",
@@ -1334,7 +1456,6 @@ class GlobalBanSystem(commands.Cog):
         await interaction.response.defer(ephemeral=True)
 
         if decision.value == "approve":
-
             results = await self.remove_global_ban(
                 user_id,
                 interaction.user.id,
@@ -1370,8 +1491,6 @@ class GlobalBanSystem(commands.Cog):
                 appeal_id,
             ))
 
-        # Dedicated staff decision log.
-
         await self.send_staff_log(
             title=f"Global Ban Appeal {new_status.title()}",
             description=(
@@ -1390,13 +1509,10 @@ class GlobalBanSystem(commands.Cog):
             ),
         )
 
-        # Automatically notify the appellant.
-
         try:
             appellant = await self.bot.fetch_user(user_id)
 
             if decision.value == "approve":
-
                 notification = (
                     "Your GateKeeper global ban appeal has been approved.\n\n"
                     "GateKeeper has marked your global ban as removed "
@@ -1405,9 +1521,7 @@ class GlobalBanSystem(commands.Cog):
                     f"**Staff note:** {note}\n\n"
                     f"Appeal reference: #{appeal_id}"
                 )
-
             else:
-
                 notification = (
                     "Your GateKeeper global ban appeal has been rejected.\n\n"
                     f"**Staff note:** {note}\n\n"
